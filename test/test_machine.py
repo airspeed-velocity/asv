@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: BSD-3-Clause
 import sys
 from os.path import join
 

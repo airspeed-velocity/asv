@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: BSD-3-Clause
 import datetime as dt
 import multiprocessing
 import os
