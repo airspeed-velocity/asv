@@ -1,12 +1,52 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import os
+import select
 import sys
 import time
 
 import pytest
 
 from asv import util
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
+@pytest.mark.parametrize('exit_signal', ['SIGINT', 'SIGTERM'])
+def test_keyboard_interrupt_reaches_child(tmp_path, monkeypatch, exit_signal):
+    marker = tmp_path / 'signals'
+    code = """
+import signal
+import sys
+from pathlib import Path
+
+def stopped(signum, frame):
+    name = signal.Signals(signum).name
+    with Path(sys.argv[1]).open('a') as stream:
+        print(name, file=stream)
+    if name == sys.argv[2]:
+        sys.exit(0)
+
+signal.signal(signal.SIGINT, stopped)
+signal.signal(signal.SIGTERM, stopped)
+print('ready', flush=True)
+while True:
+    signal.pause()
+"""
+    wait_for_output = select.select
+
+    def interrupt_when_ready(*args):
+        ready = wait_for_output(*args)
+        if ready[0]:
+            monkeypatch.setattr(select, 'select', wait_for_output)
+            raise KeyboardInterrupt
+        return ready
+
+    monkeypatch.setattr(select, 'select', interrupt_when_ready)
+    with pytest.raises(KeyboardInterrupt):
+        util.check_output([sys.executable, '-c', code, str(marker), exit_signal], timeout=5)
+
+    expected = ['SIGINT'] if exit_signal == 'SIGINT' else ['SIGINT', 'SIGTERM']
+    assert marker.read_text().splitlines() == expected
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=5)
