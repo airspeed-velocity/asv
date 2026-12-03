@@ -77,25 +77,22 @@ Airspeed Velocity rebuilds the project as needed, using these commands.
 The defaults are::
 
   "install_command":
-  ["in-dir={env_dir} python -m pip install {wheel_file}"],
+  ["in-dir={env_dir} python -m pip install {wheel_file} --force-reinstall"],
 
   "uninstall_command":
   ["return-code=any python -m pip uninstall -y {project}"],
 
   "build_command":
-  ["python setup.py build",
-   "PIP_NO_BUILD_ISOLATION=false python -m pip wheel --no-deps --no-index -w {build_cache_dir} {build_dir}"],
+  ["python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}"],
 
-.. note::
+The default build command builds a wheel directly from the project checkout.
+It works with both a ``pyproject.toml`` and a setuptools ``setup.py``. Only the
+project wheel goes into the build cache. Pip installs its runtime dependencies
+when installing the wheel into the benchmark environment.
 
-    .. versionchanged:: 0.6.2
+.. versionchanged:: 0.6.2
 
-        The default build command now assume network connectivity is not
-        prohibited. The ``build_command`` is now::
-
-          "build_command":
-          ["python setup.py build",
-           "python -m pip wheel -w {build_cache_dir} {build_dir}"],
+    The default build command allows pip to download build requirements.
 
 The install commands should install the project in the active Python
 environment (virtualenv/conda), so that it can be used by the
@@ -103,17 +100,6 @@ benchmark code.
 
 The uninstall commands should uninstall the project from the
 environment.
-
-.. note::
-
-    .. versionchanged:: 0.6.0
-
-        If a build command is not specified in the ``asv.conf.json``, the default
-        assumes the build system requirements are defined in a ``setup.py`` file.
-        ``pyproject.toml`` is the preferred  file format to define the build  system
-        requirements of Python projects (`PEP518
-        <https://peps.python.org/pep-0518/>`_), and this approach will be the
-        default from ``asv v0.6.0`` onwards.
 
 The build commands can optionally be used to cache build results in the
 cache directory ``{build_cache_dir}``, which is commit and

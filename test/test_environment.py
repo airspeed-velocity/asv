@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -726,31 +727,35 @@ def test_environment_environ_path(
     assert output.strip() == "Hello python path"
 
 
-@pytest.mark.skipif(
-    not (HAS_PYTHON_VER2 or HAS_CONDA), reason="Requires two usable Python versions"
-)
-def test_build_isolation(
-    tmpdir, request: pytest.FixtureRequest, skip_virtualenv: pytest.FixtureRequest
-):
-    # build should not fail with build_cache on projects that have pyproject.toml
-    tmpdir = str(tmpdir)
+def test_build_isolation(tmp_path, request: pytest.FixtureRequest):
+    dvcs = generate_test_repo(tmp_path, [0], dvcs_type='git')
+    pyproject = Path(dvcs.path, "pyproject.toml")
+    pyproject.write_text(
+        '[build-system]\nrequires = ["wheel", "setuptools"]\n'
+        '[project]\nname = "asv_test_repo"\nversion = "0"\ndependencies = ["packaging"]\n'
+    )
+    dvcs.add(pyproject)
 
-    # Create installable repository with pyproject.toml in it
-    dvcs = generate_test_repo(tmpdir, [0], dvcs_type='git')
-    fn = os.path.join(dvcs.path, 'pyproject.toml')
-    with open(fn, 'w') as f:
-        f.write('[build-system]\nrequires = ["wheel", "setuptools"]')
-    dvcs.add(fn)
-    dvcs.commit("Add pyproject.toml")
+    # setup.py also runs to prepare metadata. Count only actual wheel builds.
+    build_log = tmp_path / "wheel-builds.txt"
+    setup_py = Path(dvcs.path, "setup.py")
+    setup_py.write_text(
+        "import sys\n"
+        "if 'bdist_wheel' in sys.argv:\n"
+        f"    with open({str(build_log)!r}, 'a') as log:\n"
+        "        log.write('wheel\\n')\n" + setup_py.read_text()
+    )
+    dvcs.add(setup_py)
+    dvcs.commit("Add pyproject.toml and record wheel builds")
 
     commit_hash = dvcs.get_hash(f"{util.git_default_branch()}")
 
     # Setup config
     conf = config.Config()
-    conf.env_dir = os.path.join(tmpdir, "env")
+    conf.env_dir = str(tmp_path / "env")
     conf.environment_type = request.config.getoption('environment_type')
     conf.conda_channels = ["conda-forge"]
-    conf.pythons = [PYTHON_VER1]
+    conf.pythons = [PYTHON_VER2]
     conf.matrix = {}
     conf.repo = os.path.abspath(dvcs.path)
     conf.build_cache_size = 8
@@ -762,6 +767,7 @@ def test_build_isolation(
 
     # Project installation should succeed
     env.install_project(conf, repo, commit_hash)
+    assert build_log.read_text().splitlines() == ["wheel"]
 
 
 @pytest.mark.skipif(tools.HAS_PYPY, reason="Flaky on pypy")
