@@ -1,12 +1,94 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import os
+import select
 import sys
 import time
 
 import pytest
 
 from asv import util
+
+
+@pytest.fixture
+def interrupt_after_output(monkeypatch):
+    wait_for_output = select.select
+
+    def interrupt_when_ready(*args):
+        ready = wait_for_output(*args)
+        if ready[0]:
+            monkeypatch.setattr(select, 'select', wait_for_output)
+            raise KeyboardInterrupt
+        return ready
+
+    monkeypatch.setattr(select, 'select', interrupt_when_ready)
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
+@pytest.mark.parametrize('exit_signal', ['SIGINT', 'SIGTERM'])
+def test_keyboard_interrupt_reaches_child(tmp_path, interrupt_after_output, exit_signal):
+    marker = tmp_path / 'signals'
+    code = """
+import signal
+import sys
+from pathlib import Path
+
+def stopped(signum, frame):
+    name = signal.Signals(signum).name
+    with Path(sys.argv[1]).open('a') as stream:
+        print(name, file=stream)
+    if name == sys.argv[2]:
+        sys.exit(0)
+
+signal.signal(signal.SIGINT, stopped)
+signal.signal(signal.SIGTERM, stopped)
+print('ready', flush=True)
+while True:
+    signal.pause()
+"""
+    with pytest.raises(KeyboardInterrupt):
+        util.check_output([sys.executable, '-c', code, str(marker), exit_signal], timeout=5)
+
+    expected = ['SIGINT'] if exit_signal == 'SIGINT' else ['SIGINT', 'SIGTERM']
+    assert marker.read_text().splitlines() == expected
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='requires POSIX process groups')
+def test_interrupted_worker_retaining_output_pipe(tmp_path, interrupt_after_output):
+    import fcntl
+    import signal
+
+    lock = tmp_path / 'worker.lock'
+    code = """
+import fcntl, os, signal, sys, time
+
+with open(sys.argv[1], 'w') as worker_lock:
+    fcntl.flock(worker_lock, fcntl.LOCK_EX)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    worker = os.fork()
+    if worker == 0:
+        time.sleep(8)
+        os._exit(0)
+    print(worker, file=worker_lock, flush=True)
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print('ready', flush=True)
+    signal.pause()
+"""
+    with pytest.raises(KeyboardInterrupt):
+        util.check_output([sys.executable, '-c', code, str(lock)], timeout=5)
+
+    with lock.open() as stream:
+        for _ in range(100):
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.01)
+        else:
+            os.kill(int(stream.read()), signal.SIGKILL)
+            pytest.fail('worker still holds the lock after interruption')
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=5)

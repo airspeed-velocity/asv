@@ -540,6 +540,7 @@ def check_output(
         # Wait for process to exit
         proc.wait()
     else:
+        interrupted = False
         try:
             if posix and is_main_thread():
                 # Forward signals related to Ctrl-Z handling; the child
@@ -583,29 +584,45 @@ def check_output(
                     elif dots:
                         dots()
                     last_dot_time = time.time()
+        except KeyboardInterrupt:
+            interrupted = True
+            if posix:
+                # The child has its own process group and did not receive Ctrl-C.
+                _killpg_safe(proc.pid, signal.SIGINT)
+                try:
+                    proc.communicate(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass  # Continue with normal termination below.
+            raise
         finally:
             if posix and is_main_thread():
                 # Restore signal handlers
                 signal.signal(signal.SIGTSTP, signal.SIG_DFL)
                 signal.signal(signal.SIGCONT, signal.SIG_DFL)
 
-            if proc.returncode is None:
-                # Timeout or another exceptional condition occurred, and
-                # the program is still running.
+            if proc.returncode is None or interrupted:
+                # After an interrupt, the process group may outlive the direct child.
                 if posix:
                     # Terminate the whole process group
                     _killpg_safe(proc.pid, signal.SIGTERM)
 
-                    for _ in range(10):
-                        time.sleep(0.1)
-                        if proc.poll() is not None:
-                            break
-                    else:
+                    try:
+                        if interrupted:
+                            # A worker can still hold an output pipe after its parent exits.
+                            proc.communicate(timeout=1)
+                        else:
+                            proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
                         # Didn't terminate within 1 sec, so kill it
                         _killpg_safe(proc.pid, signal.SIGKILL)
                 else:
                     proc.terminate()
                 proc.wait()
+
+            if interrupted:
+                proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
 
         proc.stdout.flush()
         if not redirect_stderr:
@@ -659,9 +676,8 @@ def _killpg_safe(pgid, signo):
     try:
         os.killpg(pgid, signo)
     except OSError as exc:
-        if exc.errno == errno.EPERM:
-            # OSX/BSD may raise EPERM on killpg if the process group
-            # already terminated
+        if exc.errno in (errno.ESRCH, errno.EPERM):
+            # An exited process group is reported as ESRCH, or EPERM on macOS/BSD.
             pass
         else:
             raise
