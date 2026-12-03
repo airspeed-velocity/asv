@@ -28,10 +28,7 @@
       "description": "Customizable commands for building the project.\nhttps://asv.readthedocs.io/en/latest/asv.conf.json.html#build-command-install-command-uninstall-command",
       "type": "array",
       "items": { "type": "string" },
-      "default": [
-        "python setup.py build",
-        "python -m pip wheel -w {build_cache_dir} {build_dir}"
-      ]
+      "default": ["python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}"]
     },
     "install_command": {
       "description": "Customizable commands for installing the project.\nhttps://asv.readthedocs.io/en/latest/asv.conf.json.html#build-command-install-command-uninstall-command",
