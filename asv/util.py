@@ -607,7 +607,11 @@ def check_output(
                     _killpg_safe(proc.pid, signal.SIGTERM)
 
                     try:
-                        proc.wait(timeout=1)
+                        if interrupted:
+                            # A worker can still hold an output pipe after its parent exits.
+                            proc.communicate(timeout=1)
+                        else:
+                            proc.wait(timeout=1)
                     except subprocess.TimeoutExpired:
                         # Didn't terminate within 1 sec, so kill it
                         _killpg_safe(proc.pid, signal.SIGKILL)
