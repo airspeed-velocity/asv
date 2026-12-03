@@ -88,8 +88,7 @@ A benchmark suite directory has the following layout.  The
       clone`` so that the repository history is stored in one place to
       save on disk space.
 
-      The project is built in this directory with the standard
-      ``python setup.py build`` command.  This means
+      The default build command runs ``pip wheel`` in this directory. This means
       repeated builds happen in the same place and `ccache
       <https://ccache.samba.org>`__ is able to cache and reuse many of
       the build products.
