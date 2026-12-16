@@ -40,7 +40,7 @@ def test_set_commit_hash(capsys, existing_env_conf):
     assert times.commit_hash == commit_hash
 
 
-def test_run_spec(basic_conf_2):
+def test_run_spec(capsys, basic_conf_2):
     tmpdir, local, conf, machine_file = basic_conf_2
     conf.build_cache_size = 5
 
@@ -117,8 +117,21 @@ def test_run_spec(basic_conf_2):
         for range_spec in (None, "NEW", "ALL"):
             _test_run(range_spec, branches, expected_commits)
 
-    expected_tag_runs = (initial_commit, "tag2", "tag12")
+    # Annotated tags resolve to the commits they point at.
+    tag2_commit = dvcs.get_hash("tag2^{commit}")
+    tag12_commit = dvcs.get_hash("tag12^{commit}")
+    expected_tag_runs = (initial_commit, tag2_commit, tag12_commit)
+    # A second tag on one commit must not run that commit twice.
+    dvcs.run_git(["tag", "tag2-alias", "tag2^{commit}"])
+    capsys.readouterr()
     _test_run("TAGS", [None], expected_tag_runs)
+    text, err = capsys.readouterr()
+    assert "(2 commits * " in text
+    for commit in (tag2_commit, tag12_commit):
+        matches = glob.glob(join(results_dir, "orangutan", f"{commit[:8]}-*.json"))
+        assert matches
+        for path in matches:
+            assert results.Results.load(path).commit_hash == commit
 
     # test the HASHFILE version of range_spec'ing
     expected_commits = (initial_commit, branch_commit)
