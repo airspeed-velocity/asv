@@ -141,7 +141,8 @@ class Run(Command):
             help="""Do a "quick" run, where each benchmark function is
             run only once.  This is useful to find basic errors in the
             benchmark functions faster.  The results are unlikely to
-            be useful, and thus are not saved.""",
+            be useful, but they are still saved to the results
+            directory unless --dry-run is given.""",
         )
         common_args.add_environment(parser, default_same=env_default_same)
         parser.add_argument(
