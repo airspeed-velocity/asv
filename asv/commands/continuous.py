@@ -1,7 +1,10 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import argparse
+import functools
+import inspect
 import os
+import tempfile
 
 from asv_runner.console import color_print
 
@@ -11,6 +14,27 @@ from ..repo import NoSuchNameError, get_repo
 from . import Command, common_args
 from .compare import Compare
 from .run import Run
+
+
+def _redirect_quick_results(func):
+    """Run a quick continuous comparison against a temporary results directory."""
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(cls, conf, *args, **kwargs):
+        call = signature.bind(cls, conf, *args, **kwargs)
+        if not call.arguments.get("quick", False):
+            return func(cls, conf, *args, **kwargs)
+
+        results_dir = conf.results_dir
+        with tempfile.TemporaryDirectory(prefix="asv-continuous-quick-") as tmp_dir:
+            conf.results_dir = tmp_dir
+            try:
+                return func(cls, conf, *args, **kwargs)
+            finally:
+                conf.results_dir = results_dir
+
+    return wrapper
 
 
 class Continuous(Command):
@@ -105,6 +129,7 @@ class Continuous(Command):
         )
 
     @classmethod
+    @_redirect_quick_results
     def run(
         cls,
         conf,
