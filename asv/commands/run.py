@@ -326,8 +326,10 @@ class Run(Command):
             old_commit_hashes = get_existing_hashes(conf.results_dir)
             commit_hashes = repo.get_new_branch_commits(conf.branches, old_commit_hashes)
         elif range_spec == "TAGS":
-            # All tags on each configured branches
-            commit_hashes = list(reversed(list(repo.get_tags().keys())))
+            # Commit hashes for every tag, newest git tag first.
+            # get_tags() maps tag names to hashes for both git and hg.
+            # Several tags can name one commit; run that commit once.
+            commit_hashes = list(dict.fromkeys(reversed(list(repo.get_tags().values()))))
         elif range_spec == "ALL":
             # All commits on each configured branches
             commit_hashes = repo.get_new_branch_commits(conf.branches, [])
