@@ -32,12 +32,32 @@ jobs:
           fetch-depth: 0
 
       # We need Python 3.9 always installed so multi-environment tests can run.
-      - name: Set up Python 3.9
-        uses: actions/setup-python@v7
+      # actions/setup-python has no Python 3.9 build for Ubuntu 26.04.
+      - name: Install uv on Linux
+        if: runner.os == 'Linux'
+        uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.9"
+          version: "0.14.0"
+          enable-cache: false
+
+      # uv 0.14.0 installs CPython 3.9 with pip.
+      # That install is externally managed, so the marker is removed.
+      - name: Set up Python 3.9 and mercurial on Linux
+        if: runner.os == 'Linux'
+        run: |
+          uv python install --no-bin 3.9
+          py39="$(uv python find --managed-python 3.9)"
+          stdlib="$("$py39" -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+          rm -f "$stdlib/EXTERNALLY-MANAGED"
+          echo "$(dirname "$py39")" >> "$GITHUB_PATH"
+          "$py39" --version
+          "$py39" -m pip --version
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends mercurial
+          hg --version
 
       - name: Set up Python ${{ matrix.python-version }}
+        if: matrix.python-version != '3.9'
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
