@@ -1,0 +1,1 @@
+The documentation now explains the ``--first-parent`` commit range, the three meanings of ``version``, single-commit analysis, build-command environment variables, non-Python benchmarks and ``uv`` lockfiles.
