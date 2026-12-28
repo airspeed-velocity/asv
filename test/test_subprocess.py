@@ -2,6 +2,7 @@
 
 import os
 import select
+import signal
 import sys
 import time
 
@@ -56,7 +57,6 @@ while True:
 @pytest.mark.skipif(not hasattr(os, 'fork'), reason='requires POSIX process groups')
 def test_interrupted_worker_retaining_output_pipe(tmp_path, interrupt_after_output):
     import fcntl
-    import signal
 
     lock = tmp_path / 'worker.lock'
     code = """
@@ -89,6 +89,133 @@ with open(sys.argv[1], 'w') as worker_lock:
         else:
             os.kill(int(stream.read()), signal.SIGKILL)
             pytest.fail('worker still holds the lock after interruption')
+
+
+def _leader_state(pgid):
+    if not hasattr(os, 'waitid') or not hasattr(os, 'WNOWAIT'):
+        return 'unknown'
+    try:
+        info = os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    except ChildProcessError:
+        return 'reaped'
+    return 'zombie' if info is not None else 'running'
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
+def test_clean_interrupt_does_not_signal_reaped_group(interrupt_after_output, monkeypatch):
+    # Once the leader has been reaped, its pid may belong to a new process group.
+    # Signals while it is still a zombie are the same group and are allowed.
+    signals = []
+    real_killpg = util._killpg_safe
+
+    def spy(pgid, signo):
+        state = _leader_state(pgid)
+        signals.append((signo, state))
+        assert state != 'reaped'
+        return real_killpg(pgid, signo)
+
+    monkeypatch.setattr(util, '_killpg_safe', spy)
+    code = """
+import signal
+import sys
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+print('ready', flush=True)
+signal.pause()
+"""
+    with pytest.raises(KeyboardInterrupt):
+        util.check_output([sys.executable, '-c', code], timeout=5)
+
+    sent = [signo for signo, _state in signals]
+    assert signal.SIGINT in sent
+    assert signal.SIGTERM not in sent
+    assert all(state != 'reaped' for _signo, state in signals)
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
+def test_interrupt_kills_grandchild_without_output_pipe(tmp_path, interrupt_after_output):
+    # A grandchild with stdout redirected does not hold our pipes. The leader
+    # can exit on SIGINT and be reaped while that grandchild keeps running.
+    marker = tmp_path / 'grandchild'
+    ready = tmp_path / 'ready'
+    code = """
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+marker = Path(sys.argv[1])
+ready = Path(sys.argv[2])
+child_code = (
+    "import signal, sys, time\\n"
+    "from pathlib import Path\\n"
+    "signal.signal(signal.SIGINT, signal.SIG_IGN)\\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"
+    "Path(sys.argv[1]).write_text('ready')\\n"
+    "time.sleep(60)\\n"
+)
+proc = subprocess.Popen(
+    [sys.executable, '-c', child_code, str(ready)],
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+while not ready.exists():
+    time.sleep(0.01)
+marker.write_text(str(proc.pid))
+print('ready', flush=True)
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+signal.pause()
+"""
+    with pytest.raises(KeyboardInterrupt):
+        util.check_output([sys.executable, '-c', code, str(marker), str(ready)], timeout=8)
+
+    grandchild = int(marker.read_text())
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(grandchild, 0)
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_job_control_handlers_restored(monkeypatch, interrupt):
+    def job_handler(signum, frame):
+        return None
+
+    previous_tstp = signal.signal(signal.SIGTSTP, job_handler)
+    previous_cont = signal.signal(signal.SIGCONT, job_handler)
+    if interrupt:
+        wait_for_output = select.select
+
+        def interrupt_when_ready(*args):
+            ready = wait_for_output(*args)
+            if ready[0]:
+                monkeypatch.setattr(select, 'select', wait_for_output)
+                raise KeyboardInterrupt
+            return ready
+
+        monkeypatch.setattr(select, 'select', interrupt_when_ready)
+        code = "import signal\nprint('ready', flush=True)\nsignal.pause()\n"
+
+        def run():
+            util.check_output([sys.executable, '-c', code], timeout=5)
+
+    else:
+        code = 'print("ok", flush=True)'
+
+        def run():
+            return util.check_output([sys.executable, '-c', code], timeout=5, dots=False)
+
+    try:
+        if interrupt:
+            with pytest.raises(KeyboardInterrupt):
+                run()
+        else:
+            assert run() == 'ok\n'
+        assert signal.getsignal(signal.SIGTSTP) is job_handler
+        assert signal.getsignal(signal.SIGCONT) is job_handler
+    finally:
+        signal.signal(signal.SIGTSTP, previous_tstp)
+        signal.signal(signal.SIGCONT, previous_cont)
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=5)

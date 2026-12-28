@@ -541,6 +541,8 @@ def check_output(
         proc.wait()
     else:
         interrupted = False
+        prev_tstp = prev_cont = None
+        installed_handlers = []
         try:
             if posix and is_main_thread():
                 # Forward signals related to Ctrl-Z handling; the child
@@ -551,8 +553,10 @@ def check_output(
                     if signum == signal.SIGTSTP:
                         os.kill(os.getpid(), signal.SIGSTOP)
 
-                signal.signal(signal.SIGTSTP, sig_forward)
-                signal.signal(signal.SIGCONT, sig_forward)
+                prev_tstp = signal.signal(signal.SIGTSTP, sig_forward)
+                installed_handlers.append(signal.SIGTSTP)
+                prev_cont = signal.signal(signal.SIGCONT, sig_forward)
+                installed_handlers.append(signal.SIGCONT)
 
             fds = {proc.stdout.fileno(): stdout_chunks}
             if not redirect_stderr:
@@ -588,38 +592,52 @@ def check_output(
             interrupted = True
             if posix:
                 # The child has its own process group and did not receive Ctrl-C.
+                # Do not wait() or communicate() here. Either call reaps the
+                # leader, after which its pid can be reused and killpg can hit
+                # another group. Reaping also hides members that ignored SIGINT
+                # and do not hold the output pipes (stdout=DEVNULL grandchildren).
                 _killpg_safe(proc.pid, signal.SIGINT)
-                try:
-                    proc.communicate(timeout=1)
-                except subprocess.TimeoutExpired:
-                    pass  # Continue with normal termination below.
             raise
         finally:
-            if posix and is_main_thread():
-                # Restore signal handlers
-                signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-                signal.signal(signal.SIGCONT, signal.SIG_DFL)
+            # Restore the handlers that were in place before this call, before
+            # the termination wait, as the previous code did.
+            if signal.SIGCONT in installed_handlers:
+                signal.signal(signal.SIGCONT, prev_cont)
+            if signal.SIGTSTP in installed_handlers:
+                signal.signal(signal.SIGTSTP, prev_tstp)
 
-            if proc.returncode is None or interrupted:
-                # After an interrupt, the process group may outlive the direct child.
+            # Signal only while the leader is unreaped. After a clean SIGINT
+            # exit its pid can be reused, and killpg would hit another group.
+            # Members that do not hold the output pipes are still in that
+            # group until the leader is reaped, so they are killed here, while
+            # waitid(WNOWAIT) shows the leader is still a zombie. Non-POSIX
+            # has no process group.
+            if proc.returncode is None:
                 if posix:
-                    # Terminate the whole process group
-                    _killpg_safe(proc.pid, signal.SIGTERM)
+                    if interrupted:
+                        state = _wait_child_exit_state(proc.pid, 1.0)
+                        if state == 'running':
+                            _killpg_safe(proc.pid, signal.SIGTERM)
+                            state = _wait_child_exit_state(proc.pid, 1.0)
+                        if state == 'running':
+                            _killpg_safe(proc.pid, signal.SIGKILL)
+                        elif state == 'zombie':
+                            # Leader already exited. SIGKILL does not run its
+                            # handler. Other group members still receive it.
+                            _killpg_safe(proc.pid, signal.SIGKILL)
+                    else:
+                        _killpg_safe(proc.pid, signal.SIGTERM)
 
-                    try:
-                        if interrupted:
-                            # A worker can still hold an output pipe after its parent exits.
-                            proc.communicate(timeout=1)
-                        else:
+                        try:
                             proc.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        # Didn't terminate within 1 sec, so kill it
-                        _killpg_safe(proc.pid, signal.SIGKILL)
+                        except subprocess.TimeoutExpired:
+                            # Didn't terminate within 1 sec, so kill it
+                            _killpg_safe(proc.pid, signal.SIGKILL)
                 else:
                     proc.terminate()
                 proc.wait()
 
-            if interrupted:
+            if interrupted and posix:
                 proc.stdout.close()
                 if proc.stderr is not None:
                     proc.stderr.close()
@@ -667,6 +685,32 @@ def check_output(
         return (stdout, stderr, retcode)
     else:
         return stdout
+
+
+def _wait_child_exit_state(pid, timeout):
+    """Return ``zombie``, ``running``, or ``reaped`` without reaping `pid`.
+
+    ``waitid(..., WNOWAIT)`` leaves an exited child as a zombie, so its pid
+    cannot be recycled and still names the process group ``killpg`` must
+    signal. ``reaped`` means the pid is no longer our child; do not signal it.
+    """
+    if not hasattr(os, 'waitid') or not hasattr(os, 'WNOWAIT'):
+        # No non-reaping probe. Spend the grace period, then let the caller
+        # escalate while the leader is still unreaped.
+        time.sleep(timeout)
+        return 'running'
+
+    deadline = time.time() + timeout
+    while True:
+        try:
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return 'reaped'
+        if info is not None:
+            return 'zombie'
+        if time.time() >= deadline:
+            return 'running'
+        time.sleep(0.05)
 
 
 def _killpg_safe(pgid, signo):
