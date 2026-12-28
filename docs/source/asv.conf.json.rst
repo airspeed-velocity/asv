@@ -93,14 +93,21 @@ The defaults are::
   "build_command":
   ["python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}"],
 
-The default build command builds a wheel directly from the project checkout.
-It works with both a ``pyproject.toml`` and a setuptools ``setup.py``. Only the
-project wheel goes into the build cache. Pip installs its runtime dependencies
-when installing the wheel into the benchmark environment.
+The default build command builds one wheel from the project checkout.
+It works with both a ``pyproject.toml`` and a setuptools ``setup.py``.
+``--no-deps`` keeps dependency wheels out of the build cache, so
+``{wheel_file}`` is the project itself. Pip installs runtime dependencies
+when it installs that wheel into the benchmark environment. The command
+runs with that environment's Python, and the cache directory is the one
+for that environment, so a different Python version, requirement set, or
+build-time environment variable does not reuse another environment's wheel.
 
-.. versionchanged:: 0.6.2
+.. note::
 
-    The default build command allows pip to download build requirements.
+    .. versionchanged:: 0.6.2
+
+        The default build command allows pip to download build
+        requirements. Network access is not disabled.
 
 The install commands should install the project in the active Python
 environment (virtualenv/conda), so that it can be used by the

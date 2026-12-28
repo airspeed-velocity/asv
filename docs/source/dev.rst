@@ -88,18 +88,19 @@ A benchmark suite directory has the following layout.  The
       clone`` so that the repository history is stored in one place to
       save on disk space.
 
-      The default build command runs ``pip wheel`` in this directory. This means
-      repeated builds happen in the same place and `ccache
-      <https://ccache.samba.org>`__ is able to cache and reuse many of
-      the build products.
+      The default build command builds one wheel from this checkout with
+      ``pip wheel``. Pip builds the project in place; build isolation only
+      installs the build dependencies into a temporary environment. A
+      backend that builds in-tree, such as setuptools, leaves its build
+      directory here, so repeated builds happen in the same place and
+      `ccache <https://ccache.samba.org>`__ can reuse compiler output.
 
-    - ``wheels/``: If ``build_cache_size`` in ``asv.conf.json`` is set
-      to something other than 0, this contains `Wheels
-      <https://pypi.python.org/pypi/wheel>`__ of the last N project
-      builds for this environment.  In this way, if a build for a
-      particular commit has already been performed and cached, it can
-      be restored much more quickly.  Each subdirectory is a commit
-      hash, containing one ``.whl`` file and a timestamp.
+    - ``asv-build-cache/``: If ``build_cache_size`` in ``asv.conf.json`` is set
+      to something other than 0, this holds the last N cached builds for
+      this environment, one directory per commit. The default build
+      command leaves a single ``.whl`` there. A sibling
+      ``<commit>.timestamp`` file marks that entry valid, and a later
+      install of the same commit skips ``build_command``.
 
     - ``usr/``, ``lib/``, ``bin/`` etc.: These are the virtualenv or
       Conda environment directories that we install the project into

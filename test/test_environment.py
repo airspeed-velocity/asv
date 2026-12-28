@@ -1,4 +1,5 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
+import hashlib
 import json
 import os
 import sys
@@ -728,6 +729,20 @@ def test_environment_environ_path(
     assert output.strip() == "Hello python path"
 
 
+def _python_specifier_for_runner():
+    """Specifier the active environment plugin can launch.
+
+    ``PYTHON_VER2`` is ``major.minor`` of this interpreter. CPython virtualenv
+    finds ``pythonX.Y`` or, failing that, this executable. PyPy reports the
+    same ``major.minor`` but its executable is ``pypyX.Y``; asking for
+    ``3.x`` does not select the running PyPy, so the environment is skipped
+    and the test errors.
+    """
+    if hasattr(sys, "pypy_version_info"):
+        return f"pypy{sys.version_info[0]}.{sys.version_info[1]}"
+    return PYTHON_VER2
+
+
 def test_build_isolation(tmp_path, request: pytest.FixtureRequest):
     dvcs = generate_test_repo(tmp_path, [0], dvcs_type='git')
     pyproject = Path(dvcs.path, "pyproject.toml")
@@ -756,7 +771,7 @@ def test_build_isolation(tmp_path, request: pytest.FixtureRequest):
     conf.env_dir = str(tmp_path / "env")
     conf.environment_type = request.config.getoption('environment_type')
     conf.conda_channels = ["conda-forge"]
-    conf.pythons = [PYTHON_VER2]
+    conf.pythons = [_python_specifier_for_runner()]
     conf.matrix = {}
     conf.repo = os.path.abspath(dvcs.path)
     conf.build_cache_size = 8
@@ -766,9 +781,42 @@ def test_build_isolation(tmp_path, request: pytest.FixtureRequest):
     env = next(iter(environment.get_environments(conf, None)))
     env.create()
 
-    # Project installation should succeed
+    # Project installation should succeed, and runtime deps must not be cached.
     env.install_project(conf, repo, commit_hash)
     assert build_log.read_text().splitlines() == ["wheel"]
+    cache_dir = os.path.join(env._path, "asv-build-cache", commit_hash)
+    wheels = [name for name in os.listdir(cache_dir) if name.lower().endswith(".whl")]
+    assert len(wheels) == 1
+    assert wheels[0].startswith("asv_test_repo-")
+
+    # Same commit, same environment: install again from the cache, do not rebuild.
+    env._set_installed_commit_hash(None)
+    env.install_project(conf, repo, commit_hash)
+    assert build_log.read_text().splitlines() == ["wheel"]
+
+
+def test_build_cache_key_tracks_environment_differences():
+    """The wheel cache lives under the environment directory.
+
+    That directory name is the build-cache key. It changes with the Python
+    version, requirements, and build-time environment variables, and it
+    ignores runtime-only environment variables.
+    """
+
+    def cache_key(python, requirements, tagged):
+        name = environment.get_env_name("virtualenv", python, requirements, tagged, build=True)
+        return hashlib.md5(name.encode("utf-8")).hexdigest()
+
+    requirements = {"numpy": "1.26"}
+    same = cache_key("3.12", requirements, {})
+    assert cache_key("3.11", requirements, {}) != same
+    assert cache_key("3.12", {"numpy": "2.0"}, {}) != same
+    assert cache_key("3.12", requirements, {("build", "CFLAGS"): "-O0"}) != same
+    assert cache_key("3.12", requirements, {("build", "CFLAGS"): "-O0"}) != cache_key(
+        "3.12", requirements, {("build", "CFLAGS"): "-O2"}
+    )
+    # Runtime-only variables share a checkout, an install, and a wheel cache.
+    assert cache_key("3.12", requirements, {("nobuild", "OMP_NUM_THREADS"): "1"}) == same
 
 
 @pytest.mark.skipif(tools.HAS_PYPY, reason="Flaky on pypy")
