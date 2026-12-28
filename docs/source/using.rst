@@ -658,7 +658,7 @@ Profiles
 
 Use ``asv profile`` for one benchmark at one commit, or ``asv run --profile``
 to attach cProfile data while measuring.  Details and GUI backends are in
-:ref:`Running a benchmark in the profiler` (below in this guide) and
+:ref:`Running a benchmark in the profiler <profiling>` (above in this guide) and
 :ref:`cmd-asv-profile`.
 
 Result format migration
@@ -818,7 +818,7 @@ wrapped in Python).
 .. _uv-and-lockfiles:
 
 Using ``uv`` and lockfiles
--------------------------
+--------------------------
 
 ASV does not replace your package manager's lockfile solver.  Environments are
 created by the configured ``environment_type`` (virtualenv, conda, mamba, …),
@@ -857,4 +857,3 @@ Common approaches:
 The ``uv`` ``environment_type`` creates the environment with ``uv venv``.
 It does not read ``uv.lock`` by itself, so use the custom commands above
 when the lockfile has to apply.
-
