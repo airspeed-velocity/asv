@@ -1,0 +1,1 @@
+``asv machine`` no longer crashes when only some fields are set for a machine that is not stored yet. Missing fields are filled from detected defaults. An existing entry is updated only in the fields given on the command line.

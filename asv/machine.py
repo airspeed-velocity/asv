@@ -206,11 +206,35 @@ class Machine:
 
         if machine_name is None:
             machine_name = cls.get_unique_machine_name()
+
+        # The name written to disk may differ from the host name used for
+        # lookup. An entry that is already stored under that name must be
+        # the one updated; unspecified fields are never replaced.
+        target_name = kwargs.get('machine', machine_name)
+        missing_error = None
         try:
-            d = MachineCollection.load(machine_name, _path=_path)
-        except util.UserError as e:
-            console.log.error(str(e) + '\n')
+            d = dict(MachineCollection.load(machine_name, _path=_path))
+        except util.UserError as exc:
+            d = None
+            missing_error = exc
+
+        if target_name != machine_name:
+            try:
+                named = dict(MachineCollection.load(target_name, _path=_path))
+            except util.UserError:
+                named = None
+            if named is not None:
+                d = named
+                missing_error = None
+
+        if d is None:
+            if missing_error is not None:
+                console.log.error(str(missing_error) + '\n')
+            # Overrides for a machine that is not stored yet start from
+            # detected defaults. With no overrides, leave the record empty
+            # so interactive setup and asv machine --yes still ask.
             d = cls.get_defaults() if kwargs else {}
+
         d.update(kwargs)
         if (not len(d) and interactive) or force_interactive:
             d.update(self.generate_machine_file(use_defaults=use_defaults))
