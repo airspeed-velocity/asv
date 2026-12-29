@@ -1,4 +1,3 @@
-# Licensed under a 3-clause BSD style license - see LICENSE.rst
 """PKG_CONFIG_PATH isolation in Environment.run_executable.
 
 A conda/rattler prefix can place a sysrooted compiler on PATH while
