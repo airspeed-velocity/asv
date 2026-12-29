@@ -287,9 +287,9 @@ class Compare(Command):
             machine_env_names.add(machine_env_name)
             for name, value, stats, samples in unroll_result(key, params, value, stats, samples):
                 units[(name, machine_env_name)] = benchmarks.get(key, {}).get('unit')
-                higher_is_better_map[(name, machine_env_name)] = benchmarks.get(
-                    key, {}
-                ).get('higher_is_better', False)
+                higher_is_better_map[(name, machine_env_name)] = benchmarks.get(key, {}).get(
+                    'higher_is_better', False
+                )
                 results_1[(name, machine_env_name)] = value
                 ss_1[(name, machine_env_name)] = (stats, samples)
                 versions_1[(name, machine_env_name)] = version
@@ -299,9 +299,9 @@ class Compare(Command):
             machine_env_names.add(machine_env_name)
             for name, value, stats, samples in unroll_result(key, params, value, stats, samples):
                 units[(name, machine_env_name)] = benchmarks.get(key, {}).get('unit')
-                higher_is_better_map[(name, machine_env_name)] = benchmarks.get(
-                    key, {}
-                ).get('higher_is_better', False)
+                higher_is_better_map[(name, machine_env_name)] = benchmarks.get(key, {}).get(
+                    'higher_is_better', False
+                )
                 results_2[(name, machine_env_name)] = value
                 ss_2[(name, machine_env_name)] = (stats, samples)
                 versions_2[(name, machine_env_name)] = version
