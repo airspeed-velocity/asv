@@ -14,7 +14,7 @@ In this tutorial we will implement that with:
 
 The result will look like this:
 
-.. image:: ./_static/asv-report.png
+.. image:: ./_static/guide-report.png
    :alt: asv report
 
 Overall, this workflow can be broken down into four steps:
@@ -137,10 +137,10 @@ And to select which benchmarks run on PR, you can pass ``include_in_quick_benchm
    def time_my_benchmark(self):
        ...
 
-The implementation of the ``@benchmark`` decorator includes a check for the ``DJC_BENCHMARK_QUICK`` environment variable.
+The implementation of the ``@benchmark`` decorator includes a check for the ``BENCHMARK_QUICK`` environment variable.
 
-* If ``DJC_BENCHMARK_QUICK`` is set, then only benchmarks with ``include_in_quick_benchmark=True`` are run.
-* If ``DJC_BENCHMARK_QUICK`` is NOT set, then ALL benchmarks are run.
+* If ``BENCHMARK_QUICK`` is set, then only benchmarks with ``include_in_quick_benchmark=True`` are run.
+* If ``BENCHMARK_QUICK`` is NOT set, then ALL benchmarks are run.
 
 This will allow us to set the "quick" mode for PRs from within the workflow.
 
@@ -159,8 +159,8 @@ Here is the full implementation of the ``@benchmark`` decorator:
        def decorator(func):
            # For pull requests, we want to benchmark only a subset of tests,
            # because the full set of tests takes too long to run.
-           # This is done by passing in `DJC_BENCHMARK_QUICK=1` as an environment variable.
-           if os.getenv("DJC_BENCHMARK_QUICK") and not include_in_quick_benchmark:
+           # This is done by passing in `BENCHMARK_QUICK=1` as an environment variable.
+           if os.getenv("BENCHMARK_QUICK") and not include_in_quick_benchmark:
                # NOTE: `asv` requires `benchmark_name` to:
                # - MUST NOT CONTAIN `-`
                # - MUST START WITH `time_`, `mem_`, `peakmem_`
@@ -203,9 +203,9 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
    # 2. Downloading the results and commenting on the PR
    #
    # See https://stackoverflow.com/a/71683208/9788634
-   
+
    name: PR benchmarks generate
-   
+
    on:
      pull_request:
        branches: [main]
@@ -217,24 +217,24 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
          - uses: actions/checkout@v4
            with:
              fetch-depth: 0
-   
+
          # Fetch main so we can benchmark against it
          - name: Fetch base branch
            run: |
              git remote add upstream https://github.com/${{ github.repository }}.git
              git fetch upstream main
-   
+
          - name: Set up Python
            uses: actions/setup-python@v5
            with:
              python-version: "3.13"
              cache: "pip"
-   
+
          - name: Install dependencies
            run: |
              python -m pip install --upgrade pip
              pip install asv
-   
+
          - name: Run benchmarks
            run: |
              # Prepare the profile under which the benchmarks will be saved.
@@ -243,7 +243,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
              echo "Preparing benchmarks profile..."
              asv machine --yes
              echo "Benchmarks profile DONE."
-   
+
              # Generate benchmark data
              # - `^` means that we mean the COMMIT of the branch, not the BRANCH itself.
              #       Without it, we would run benchmarks for the whole branch history.
@@ -253,18 +253,18 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
              #       TO the start of the branch history.
              #       With it, we run benchmarks ONLY FOR the latest commit.
              echo "Running benchmarks for upstream/main..."
-             DJC_BENCHMARK_QUICK=1 asv run upstream/main^! -v
+             BENCHMARK_QUICK=1 asv run upstream/main^! -v
              echo "Benchmarks for upstream/main DONE."
              echo "Running benchmarks for HEAD..."
-             DJC_BENCHMARK_QUICK=1 asv run HEAD^! -v
+             BENCHMARK_QUICK=1 asv run HEAD^! -v
              echo "Benchmarks for HEAD DONE."
-   
+
              # Compare against main
              echo "Comparing benchmarks..."
              mkdir -p pr
              asv compare upstream/main HEAD --factor 1.1 --split > ./pr/benchmark_results.md
              echo "Benchmarks comparison DONE."
-   
+
          - name: Save benchmark results
            uses: actions/upload-artifact@v4
            with:
@@ -300,16 +300,16 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
    # 2. Downloading the results and commenting on the PR
    #
    # See https://stackoverflow.com/a/71683208/9788634
-   
+
    name: PR benchmark comment
-   
+
    on:
      workflow_run:
        # NOTE: The name here MUST match the name of the workflow that generates the data
        workflows: [PR benchmarks generate]
        types:
          - completed
-   
+
    jobs:
      download:
        runs-on: ubuntu-latest
@@ -325,7 +325,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
            with:
              script: |
                const fs = require('fs');
-   
+
                // Find the artifact that was generated by the "pr-benchmark-generate" workflow
                const allArtifacts = await github.rest.actions.listWorkflowRunArtifacts({
                  owner: context.repo.owner,
@@ -337,7 +337,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                const matchArtifact = allArtifacts.data.artifacts.filter((artifact) => {
                  return artifact.name == "benchmark_results"
                })[0];
-   
+
                # Download the artifact
                const download = await github.rest.actions.downloadArtifact({
                  owner: context.repo.owner,
@@ -349,10 +349,10 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                  `${process.env.GITHUB_WORKSPACE}/benchmark_results.zip`,
                  Buffer.from(download.data),
                );
-   
+
          - name: Unzip artifact
            run: unzip benchmark_results.zip
-   
+
          - name: Comment on PR
            # See https://github.com/actions/github-script
            uses: actions/github-script@v7
@@ -362,7 +362,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                const fs = require('fs');
                const results = fs.readFileSync('./benchmark_results.md', 'utf8');
                const body = `## Performance Benchmark Results\n\nComparing PR changes against main branch:\n\n${results}`;
-   
+
                # See https://octokit.github.io/rest.js/v21/#issues-create-comment
                await github.rest.issues.createComment({
                  body: body,
@@ -407,16 +407,16 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
    # 2. Downloading the results and commenting on the PR
    #
    # See https://stackoverflow.com/a/71683208/9788634
-   
+
    name: PR benchmark comment
-   
+
    on:
      workflow_run:
        # NOTE: The name here MUST match the name of the workflow that generates the data
        workflows: [PR benchmarks generate]
        types:
          - completed
-   
+
    jobs:
      download:
        runs-on: ubuntu-latest
@@ -440,7 +440,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                console.log(JSON.stringify(artifacts.data, null, 2));
                console.log(`PRs: ` + JSON.stringify(context.payload.workflow_run.pull_requests));
          #########################################
-   
+
          # NOTE: The next two steps (download and unzip) are equivalent to using `actions/download-artifact@v4`
          #       However, `download-artifact` was not picking up the artifact, while the REST client does.
          - name: Download benchmark results
@@ -448,7 +448,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
            with:
              script: |
                const fs = require('fs');
-   
+
                // Find the artifact that was generated by the "pr-benchmark-generate" workflow
                const allArtifacts = await github.rest.actions.listWorkflowRunArtifacts({
                  owner: context.repo.owner,
@@ -460,7 +460,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                const matchArtifact = allArtifacts.data.artifacts.filter((artifact) => {
                  return artifact.name == "benchmark_results"
                })[0];
-   
+
                # Download the artifact
                const download = await github.rest.actions.downloadArtifact({
                  owner: context.repo.owner,
@@ -472,10 +472,10 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                  `${process.env.GITHUB_WORKSPACE}/benchmark_results.zip`,
                  Buffer.from(download.data),
                );
-   
+
          - name: Unzip artifact
            run: unzip benchmark_results.zip
-   
+
          - name: Comment on PR
            # See https://github.com/actions/github-script
            uses: actions/github-script@v7
@@ -485,7 +485,7 @@ Paste the following in ``.github/workflows/pr-benchmark-comment.yml``:
                const fs = require('fs');
                const results = fs.readFileSync('./benchmark_results.md', 'utf8');
                const body = `## Performance Benchmark Results\n\nComparing PR changes against main branch:\n\n${results}`;
-   
+
                # See https://octokit.github.io/rest.js/v21/#issues-create-comment
                await github.rest.issues.createComment({
                  body: body,

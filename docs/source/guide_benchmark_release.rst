@@ -102,7 +102,7 @@ Paste the following in ``.github/workflows/release-benchmark.yml``:
        tags:
          # for tags with semver format (e.g. v1.0.0 or 1.0.0)
          - 'v?[0-9]+.[0-9]+.[0-9]+'
-       branches: 
+       branches:
          - main
      workflow_dispatch:
 
