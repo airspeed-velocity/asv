@@ -687,6 +687,58 @@ def check_output(
         return stdout
 
 
+@functools.lru_cache(maxsize=1)
+def _libc_waitid():
+    """Return a libc ``waitid`` probe for Linux or macOS, or None."""
+    if sys.platform == 'darwin':
+        wnowait = 0x20
+    elif sys.platform.startswith('linux'):
+        wnowait = 0x01000000
+    else:
+        return None
+    try:
+        import ctypes
+
+        waitid = ctypes.CDLL(None, use_errno=True).waitid
+    except (ImportError, OSError, AttributeError):
+        return None
+    waitid.argtypes = (ctypes.c_int, ctypes.c_uint, ctypes.c_void_p, ctypes.c_int)
+    waitid.restype = ctypes.c_int
+    options = 0x4 | 0x1 | wnowait  # WEXITED | WNOHANG | WNOWAIT
+
+    def probe(pid):
+        info = (ctypes.c_long * 32)()
+        while waitid(1, pid, info, options) < 0:  # P_PID
+            err = ctypes.get_errno()
+            if err == errno.ECHILD:
+                return 'reaped'
+            if err != errno.EINTR:
+                raise OSError(err, os.strerror(err))
+        signo, _, code = (ctypes.c_int * 3).from_buffer(info)
+        if signo == 0 or code not in (1, 2, 3):  # CLD_EXITED, CLD_KILLED, CLD_DUMPED
+            return 'running'
+        return 'zombie'
+
+    return probe
+
+
+def _child_exit_state(pid):
+    """Return ``zombie``, ``running``, or ``reaped`` for child `pid`.
+
+    Return None when no non-reaping probe is available.
+    """
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        try:
+            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return 'reaped'
+        if info is None or info.si_code not in (os.CLD_EXITED, os.CLD_KILLED, os.CLD_DUMPED):
+            return 'running'
+        return 'zombie'
+    probe = _libc_waitid()
+    return None if probe is None else probe(pid)
+
+
 def _wait_child_exit_state(pid, timeout):
     """Return ``zombie``, ``running``, or ``reaped`` without reaping `pid`.
 
@@ -694,22 +746,16 @@ def _wait_child_exit_state(pid, timeout):
     cannot be recycled and still names the process group ``killpg`` must
     signal. ``reaped`` means the pid is no longer our child; do not signal it.
     """
-    if not hasattr(os, 'waitid') or not hasattr(os, 'WNOWAIT'):
-        # No non-reaping probe. Spend the grace period, then let the caller
-        # escalate while the leader is still unreaped.
-        time.sleep(timeout)
-        return 'running'
-
     deadline = time.time() + timeout
     while True:
-        try:
-            info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        except ChildProcessError:
-            return 'reaped'
-        if info is not None:
-            return 'zombie'
-        if time.time() >= deadline:
+        state = _child_exit_state(pid)
+        if state is None:
+            # No non-reaping probe. Spend the grace period, then let the caller
+            # escalate while the leader is still unreaped.
+            time.sleep(timeout)
             return 'running'
+        if state != 'running' or time.time() >= deadline:
+            return state
         time.sleep(0.05)
 
 
