@@ -435,6 +435,41 @@ def test_mann_whitney_u_basic():
     assert p == pytest.approx(2 / 3, abs=0, rel=1e-10)
 
 
+def test_mann_whitney_u_auto_small_group_exact():
+    a = [0.98, 1.00, 1.02]
+    for n in (20, 21, 100):
+        b = [2 + j / 100 for j in range(n)]
+        expected_p = 2 / math.comb(3 + n, 3)
+        u, p = _stats.mann_whitney_u(a, b)
+        assert u == 0
+        assert p == pytest.approx(expected_p, rel=1e-12, abs=0)
+        assert _stats.is_different(a, b, {}, {}) is True
+
+
+def test_mann_whitney_u_exact_tail_sum():
+    memo = {}
+    for m in range(1, 8):
+        for n in range(1, 8):
+            total = _stats.binom(m + n, m)
+            for ux in range(m * n // 2 + 1):
+                got = _stats._mann_whitney_u_tail_sum(m, n, ux)
+                expected = sum(_stats.mann_whitney_u_r(m, n, k, memo) for k in range(ux + 1))
+                assert got == expected, (m, n, ux, got, expected)
+                assert 0 <= got <= total
+
+    # Non-zero U with max(m, n) > 20 uses exact tail when work is within bound
+    a = [0, 1, 2, 3, 20.5]
+    b = [10 + j for j in range(64)]
+    u, p_auto = _stats.mann_whitney_u(a, b)
+    _, p_exact = _stats.mann_whitney_u(a, b, method='exact')
+    assert u == 11
+    assert p_auto == pytest.approx(p_exact, rel=1e-12, abs=0)
+
+    # Very large sample counts where binom(m + n, m) exceeds float max
+    p_huge = _stats._mann_whitney_u_exact_two_sided_p(600, 600, 0)
+    assert p_huge == 0.0
+
+
 def test_binom():
     for n in range(10):
         for k in range(10):

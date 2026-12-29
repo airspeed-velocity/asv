@@ -66,7 +66,7 @@ def is_different(samples_a, samples_b, stats_a, stats_b, p_threshold=0.002):
     return not (ci_a[1] >= ci_b[0] and ci_a[0] <= ci_b[1])
 
 
-_mann_whitney_u_memo = {}
+_EXACT_AUTO_WORK_LIMIT = 10000
 
 
 def mann_whitney_u(x, y, method='auto'):
@@ -82,8 +82,10 @@ def mann_whitney_u(x, y, method='auto'):
     x, y : list of float
         Samples to test
     method : {'auto', 'exact', 'normal'}
-        Whether to compute p-value exactly of via normal approximation.
-        The option 'auto' switches to approximation for sample size > 20.
+        Whether to compute p-value exactly or via normal approximation.
+        The option 'auto' uses the exact computation when sample sizes are
+        at most 20 or when the bounded exact lower-tail calculation is
+        inexpensive, and falls back to the normal approximation otherwise.
 
     Returns
     -------
@@ -100,18 +102,8 @@ def mann_whitney_u(x, y, method='auto'):
        :keyprefix: mwu-
 
     """
-    memo = _mann_whitney_u_memo
-    if len(memo) > 100000:
-        memo.clear()
-
     m = len(x)
     n = len(y)
-
-    if method == 'auto':
-        if max(m, n) > 20:
-            method = 'normal'
-        else:
-            method = 'exact'
 
     u, ties = mann_whitney_u_u(x, y)
 
@@ -128,11 +120,15 @@ def mann_whitney_u(x, y, method='auto'):
         u = u + ties
         ux = ux2
 
+    if method == 'auto':
+        if max(m, n) <= 20 or min(m, n) * ux <= _EXACT_AUTO_WORK_LIMIT:
+            method = 'exact'
+        else:
+            method = 'normal'
+
     # Get p-value
     if method == 'exact':
-        p1 = mann_whitney_u_cdf(m, n, ux, memo)
-        p2 = 1.0 - mann_whitney_u_cdf(m, n, max(m * n // 2, m * n - ux - 1), memo)
-        p = p1 + p2
+        p = _mann_whitney_u_exact_two_sided_p(m, n, ux)
     elif method == 'normal':
         N = m + n
         var = m * n * (N + 1) / 12
@@ -143,6 +139,44 @@ def mann_whitney_u(x, y, method='auto'):
         raise ValueError(f"Unknown method {method!r}")
 
     return u, p
+
+
+def _mann_whitney_u_tail_sum(m, n, ux):
+    """Return sum_{k=0}^{ux} r(m, n, k) using the Gaussian binomial recurrence."""
+    if ux < 0:
+        return 0
+    a, b = (m, n) if m <= n else (n, m)
+    if a == 0 or ux == 0:
+        return 1
+
+    # Generating function for r(a, b, k) is the q-binomial coefficient
+    # prod_{t=1}^{a} (1 - q^{b+t}) / (1 - q^t).
+    counts = [0] * (ux + 1)
+    counts[0] = 1
+    for t in range(1, a + 1):
+        step = b + t
+        if step > ux:
+            break
+        for k in range(ux, step - 1, -1):
+            counts[k] -= counts[k - step]
+    for t in range(1, a + 1):
+        if t > ux:
+            break
+        for k in range(t, ux + 1):
+            counts[k] += counts[k - t]
+    return sum(counts)
+
+
+def _mann_whitney_u_exact_two_sided_p(m, n, ux):
+    if 2 * ux >= m * n:
+        return 1.0
+    tail = _mann_whitney_u_tail_sum(m, n, ux)
+    total = binom(m + n, m)
+    try:
+        p = (2 * tail) / total
+    except OverflowError:
+        p = math.exp(math.log(2 * tail) - math.log(total))
+    return min(1.0, p)
 
 
 def mann_whitney_u_u(x, y):
