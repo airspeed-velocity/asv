@@ -2,12 +2,18 @@
 import os
 import re
 import shutil
+import textwrap
 from os.path import abspath, dirname, join
 
 import pytest
 
 from asv import config, util
-from asv.commands.compare import Compare, _format_param_for_display, unroll_result
+from asv.commands.compare import (
+    Compare,
+    _format_param_for_display,
+    _is_result_better,
+    unroll_result,
+)
 
 from . import tools
 
@@ -432,3 +438,124 @@ def test_compare_split_only_changed_has_titles(capsys, tmpdir, example_results):
     assert "Benchmarks that have improved:" in text
     assert "Benchmarks that have got worse:" in text
     assert "time_units.time_unit_to" in text or "time_ci_small" in text
+
+
+def test_is_result_better_higher_is_better():
+    assert _is_result_better(12, 10, None, None, 1.1, higher_is_better=True)
+    assert not _is_result_better(10, 12, None, None, 1.1, higher_is_better=True)
+
+
+def _split_marks(text):
+    """Map benchmark name to (section title, change mark) in --split output."""
+    current = None
+    found = {}
+    for line in text.splitlines():
+        if line.startswith('Benchmarks that '):
+            current = line.removesuffix(':')
+            continue
+        if not current or not line.startswith('|') or '---' in line or 'Change' in line:
+            continue
+        cols = [col.strip() for col in line.strip().strip('|').split('|')]
+        if len(cols) >= 5 and cols[-1]:
+            found[cols[-1]] = (current, cols[0])
+    return found
+
+
+def test_compare_higher_is_better_end_to_end(capsys, tmpdir, monkeypatch):
+    """A real track_* flag must reach benchmarks.json and compare."""
+    tmpdir = str(tmpdir)
+    monkeypatch.chdir(tmpdir)
+
+    value_path = join(tmpdir, 'score_value.txt')
+    bench_dir = join(tmpdir, 'benchmark')
+    os.makedirs(bench_dir)
+    with open(join(bench_dir, '__init__.py'), 'w') as handle:
+        handle.write('')
+    with open(join(bench_dir, 'score.py'), 'w') as handle:
+        handle.write(
+            textwrap.dedent(
+                f'''\
+                value_path = {value_path!r}
+
+                def track_throughput():
+                    with open(value_path) as handle:
+                        return float(handle.read())
+
+                track_throughput.higher_is_better = True
+                track_throughput.unit = "MB/s"
+
+                def track_latency():
+                    with open(value_path) as handle:
+                        return float(handle.read())
+
+                track_latency.unit = "ms"
+                '''
+            )
+        )
+
+    dvcs = tools.generate_test_repo(tmpdir, [1, 2])
+    hashes = dvcs.get_branch_hashes()
+    newer, older = hashes[0], hashes[1]
+    machine_file = join(tmpdir, 'asv-machine.json')
+    shutil.copyfile(MACHINE_FILE, machine_file)
+
+    conf = config.Config.from_json(
+        {
+            'env_dir': 'env',
+            'benchmark_dir': bench_dir,
+            'results_dir': join(tmpdir, 'results'),
+            'html_dir': join(tmpdir, 'html'),
+            'repo': dvcs.path,
+            'environment_type': 'existing',
+            'pythons': ['same'],
+            'project': 'asv',
+            'matrix': {},
+        }
+    )
+
+    def _run_at(commit, sample):
+        with open(value_path, 'w') as handle:
+            handle.write(f'{sample}\n')
+        tools.run_asv_with_conf(
+            conf,
+            'run',
+            commit + '^!',
+            '--python=same',
+            '--quick',
+            '--bench=score.track_',
+            _machine_file=machine_file,
+        )
+
+    _run_at(older, 10)
+    _run_at(newer, 40)
+
+    discovered = util.load_json(join(tmpdir, 'results', 'benchmarks.json'), api_version=2)
+    assert discovered['score.track_throughput']['higher_is_better'] is True
+    assert discovered['score.track_latency'].get('higher_is_better', False) is False
+
+    def _compare(left, right):
+        capsys.readouterr()
+        tools.run_asv_with_conf(
+            conf,
+            'compare',
+            left,
+            right,
+            '--split',
+            '--no-stats',
+            '--factor=1.1',
+        )
+        text, _err = capsys.readouterr()
+        return _split_marks(text)
+
+    rising = _compare(older, newer)
+    assert rising['score.track_throughput'] == ('Benchmarks that have improved', '-')
+    assert rising['score.track_latency'] == ('Benchmarks that have got worse', '+')
+
+    falling = _compare(newer, older)
+    assert falling['score.track_throughput'] == ('Benchmarks that have got worse', '+')
+    assert falling['score.track_latency'] == ('Benchmarks that have improved', '-')
+
+    tools.run_asv_with_conf(conf, 'publish')
+    index = util.load_json(join(tmpdir, 'html', 'index.json'))
+    assert index['benchmarks']['score.track_throughput']['higher_is_better'] is True
+    assert index['benchmarks']['score.track_latency'].get('higher_is_better', False) is False

@@ -256,7 +256,11 @@ $(document).ready(function() {
                 var old_value = revs[2];
                 var new_value = revs[3];
 
+                /* A regression always reports a factor above 1. */
                 var factor = new_value / old_value;
+                if (benchmark.higher_is_better) {
+                    factor = old_value / new_value;
+                }
 
                 if (commit_a) {
                     url_params.commits = [commit_a + '-' + commit_b];
@@ -460,6 +464,9 @@ $(document).ready(function() {
             var factor_td = $('<td/>');
             row.append(factor_td);
             var factor = last_value / best_value;
+            if (benchmark.higher_is_better) {
+                factor = best_value / last_value;
+            }
             factor_td.text(factor.toFixed(2) + 'x');
 
             var best_td = $('<td/>');

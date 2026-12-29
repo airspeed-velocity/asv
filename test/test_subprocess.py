@@ -27,7 +27,9 @@ def interrupt_after_output(monkeypatch):
 
 @pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
 @pytest.mark.parametrize('exit_signal', ['SIGINT', 'SIGTERM'])
-def test_keyboard_interrupt_reaches_child(tmp_path, interrupt_after_output, exit_signal):
+def test_keyboard_interrupt_reaches_child(
+    tmp_path, interrupt_after_output, exit_signal, waitid_mode
+):
     marker = tmp_path / 'signals'
     code = """
 import signal
@@ -91,25 +93,24 @@ with open(sys.argv[1], 'w') as worker_lock:
             pytest.fail('worker still holds the lock after interruption')
 
 
-def _leader_state(pgid):
-    if not hasattr(os, 'waitid') or not hasattr(os, 'WNOWAIT'):
-        return 'unknown'
-    try:
-        info = os.waitid(os.P_PID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-    except ChildProcessError:
-        return 'reaped'
-    return 'zombie' if info is not None else 'running'
+@pytest.fixture(params=['native', 'no_os_waitid'])
+def waitid_mode(request, monkeypatch):
+    if request.param == 'no_os_waitid':
+        monkeypatch.delattr(os, 'waitid', raising=False)
+    return request.param
 
 
 @pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
-def test_clean_interrupt_does_not_signal_reaped_group(interrupt_after_output, monkeypatch):
+def test_clean_interrupt_does_not_signal_reaped_group(
+    interrupt_after_output, monkeypatch, waitid_mode
+):
     # Once the leader has been reaped, its pid may belong to a new process group.
     # Signals while it is still a zombie are the same group and are allowed.
     signals = []
     real_killpg = util._killpg_safe
 
     def spy(pgid, signo):
-        state = _leader_state(pgid)
+        state = util._child_exit_state(pgid)
         signals.append((signo, state))
         assert state != 'reaped'
         return real_killpg(pgid, signo)
@@ -132,7 +133,9 @@ signal.pause()
 
 
 @pytest.mark.skipif(not hasattr(os, 'killpg'), reason='requires POSIX process groups')
-def test_interrupt_kills_grandchild_without_output_pipe(tmp_path, interrupt_after_output):
+def test_interrupt_kills_grandchild_without_output_pipe(
+    tmp_path, interrupt_after_output, waitid_mode
+):
     # A grandchild with stdout redirected does not hold our pipes. The leader
     # can exit on SIGINT and be reaped while that grandchild keeps running.
     marker = tmp_path / 'grandchild'
