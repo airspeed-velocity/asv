@@ -465,9 +465,75 @@ def test_mann_whitney_u_exact_tail_sum():
     assert u == 11
     assert p_auto == pytest.approx(p_exact, rel=1e-12, abs=0)
 
-    # Very large sample counts where binom(m + n, m) exceeds float max
-    p_huge = _stats._mann_whitney_u_exact_two_sided_p(600, 600, 0)
-    assert p_huge == 0.0
+    # binom(1200, 600) exceeds the float range, so the ratio underflows.
+    assert _stats._mann_whitney_u_exact_two_sided_p(600, 600, 0) == 0.0
+
+
+def _samples_with_u(m, n, target):
+    ranks = list(range(1, m + 1))
+    got = 0
+    i = m - 1
+    while got < target:
+        cap = n + i + 1 - ranks[i]
+        take = min(cap, target - got)
+        ranks[i] += take
+        got += take
+        i -= 1
+    chosen = set(ranks)
+    y = [r for r in range(1, m + n + 1) if r not in chosen]
+    return [float(r) for r in ranks], [float(r) for r in y]
+
+
+def test_mann_whitney_u_auto_size_only():
+    # (32, 35) across the 0.002 crossing.
+    # Only for U from 314 to 317 is exact p < 0.002 <= normal p.
+    prev = 0.0
+    for ux in range(310, 320):
+        x, y = _samples_with_u(32, 35, ux)
+        u, p_auto = _stats.mann_whitney_u(x, y)
+        _, p_exact = _stats.mann_whitney_u(x, y, method='exact')
+        assert u == ux
+        assert p_auto == pytest.approx(p_exact, rel=1e-12, abs=0)
+        assert p_auto >= prev
+        prev = p_auto
+
+    x, y = _samples_with_u(32, 35, 317)
+    assert _stats.mann_whitney_u(x, y)[1] < 0.002
+    assert _stats.is_different(x, y, {}, {}) is True
+    x, y = _samples_with_u(32, 35, 318)
+    assert _stats.mann_whitney_u(x, y)[1] >= 0.002
+    assert _stats.is_different(x, y, {}, {}) is False
+
+    # (40, 40) at the 0.002 crossing; min(m, n) * (m * n // 2) is 32000.
+    x, y = _samples_with_u(40, 40, 482)
+    u, p_auto = _stats.mann_whitney_u(x, y)
+    _, p_exact = _stats.mann_whitney_u(x, y, method='exact')
+    _, p_norm = _stats.mann_whitney_u(x, y, method='normal')
+    assert u == 482
+    assert p_auto == pytest.approx(p_exact, rel=1e-12, abs=0)
+    assert p_auto < 0.002 <= p_norm
+
+    # Past the budget, auto is the normal approximation.
+    x = [float(i) for i in range(100)]
+    y = [i + 0.5 for i in range(100)]
+    _, p_auto = _stats.mann_whitney_u(x, y)
+    _, p_norm = _stats.mann_whitney_u(x, y, method='normal')
+    assert p_auto == p_norm
+
+
+def test_mann_whitney_u_exact_large():
+    stats = pytest.importorskip("scipy.stats")
+
+    x, y = _samples_with_u(30, 100, 40)
+    u, p = _stats.mann_whitney_u(x, y, method='exact')
+    res = stats.mannwhitneyu(x, y, method='exact', alternative='two-sided')
+    assert u == 40
+    assert res.statistic == 40
+    assert p == pytest.approx(res.pvalue, rel=1e-12, abs=0)
+
+    # Same p from auto: this pair's lower half is inside the budget.
+    _, p_auto = _stats.mann_whitney_u(x, y)
+    assert p_auto == pytest.approx(p, rel=1e-12, abs=0)
 
 
 def test_binom():

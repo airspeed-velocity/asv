@@ -66,7 +66,8 @@ def is_different(samples_a, samples_b, stats_a, stats_b, p_threshold=0.002):
     return not (ci_a[1] >= ci_b[0] and ci_a[0] <= ci_b[1])
 
 
-_EXACT_AUTO_WORK_LIMIT = 10000
+# Largest min(m, n) * (m * n // 2) that 'auto' sums exactly, about 20 ms.
+_EXACT_AUTO_WORK_LIMIT = 50000
 
 
 def mann_whitney_u(x, y, method='auto'):
@@ -83,9 +84,11 @@ def mann_whitney_u(x, y, method='auto'):
         Samples to test
     method : {'auto', 'exact', 'normal'}
         Whether to compute p-value exactly or via normal approximation.
-        The option 'auto' uses the exact computation when sample sizes are
-        at most 20 or when the bounded exact lower-tail calculation is
-        inexpensive, and falls back to the normal approximation otherwise.
+        The option 'auto' uses the exact distribution when summing the lower
+        half of the null distribution stays within a fixed operation budget,
+        and the normal approximation otherwise. That budget covers every pair
+        of samples of size at most 20. The choice does not depend on the
+        observed statistic.
 
     Returns
     -------
@@ -121,7 +124,9 @@ def mann_whitney_u(x, y, method='auto'):
         ux = ux2
 
     if method == 'auto':
-        if max(m, n) <= 20 or min(m, n) * ux <= _EXACT_AUTO_WORK_LIMIT:
+        # Decide from the sizes alone, so p never drops as ux grows.
+        half_work = min(m, n) * ((m * n) // 2)
+        if half_work <= _EXACT_AUTO_WORK_LIMIT:
             method = 'exact'
         else:
             method = 'normal'
@@ -172,11 +177,8 @@ def _mann_whitney_u_exact_two_sided_p(m, n, ux):
         return 1.0
     tail = _mann_whitney_u_tail_sum(m, n, ux)
     total = binom(m + n, m)
-    try:
-        p = (2 * tail) / total
-    except OverflowError:
-        p = math.exp(math.log(2 * tail) - math.log(total))
-    return min(1.0, p)
+    # The quotient is at most 1, so dividing the two ints cannot overflow.
+    return min(1.0, (2 * tail) / total)
 
 
 def mann_whitney_u_u(x, y):
