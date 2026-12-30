@@ -18,6 +18,8 @@ jobs:
   ASVRunner:
     name: asv × ${{ matrix.runner_source }} (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    env:
+      ASV_REQUIRE_EXTENSION: "1"
     strategy:
       fail-fast: false
       matrix:

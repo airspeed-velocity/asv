@@ -10,6 +10,8 @@ jobs:
   test:
     name: test
     runs-on: ${{ matrix.os }}
+    env:
+      ASV_REQUIRE_EXTENSION: "1"
     strategy:
       fail-fast: false
       matrix:

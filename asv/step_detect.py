@@ -1,4 +1,4 @@
-import collections
+import bisect
 import heapq
 import math
 from statistics import median
@@ -286,25 +286,7 @@ def solve_potts(y, w, gamma, min_size=1, max_size=None, min_pos=None, max_pos=No
     #     the best (exclusive) left edge is at l=p[r].
     #     Where intervals overlap, the rightmost one has priority.
 
-    if hasattr(mu_dist, 'find_best_partition'):
-        p = mu_dist.find_best_partition(gamma, min_size, max_size, min_pos, max_pos)
-    else:
-        i0 = min_pos
-        i1 = max_pos
-
-        B = [-gamma] * (i1 - i0 + 1)
-        p = [0] * (i1 - i0)
-        for r in range(i0, i1):
-            B[r + 1 - i0] = math.inf
-            a = max(r + 1 - max_size, i0)
-            b = max(r + 1 - min_size + 1, i0)
-            for l in range(a, b):
-                b = B[l - i0] + gamma + dist(l, r)
-                if b <= B[r + 1 - i0]:
-                    B[r + 1 - i0] = b
-                    p[r - i0] = l - 1
-
-            mu_dist.cleanup_cache()
+    p = mu_dist.find_best_partition(gamma, min_size, max_size, min_pos, max_pos)
 
     # Routine "Segmentation from partition" in [1]
     # Convert interval representation computed above
@@ -533,52 +515,124 @@ class L1Dist:
         mu(l, r) = median(y[l:r+1], weights=w[l:r+1])
         dist(l, r) = sum(w*abs(x - mu(l, r)) for x, w in zip(y[l:r+1], weights[l:r+1]))
 
-    We do not use here an approach that has asymptotically optimal performance;
-    at least :math:`O(n^2 * \log(n))` would be achievable, whereas we have here
-    :math:`O(n^3)`.  The asymptotic performance does not matter for
-    :py:func:`asv.step_detect.solve_potts_approx`, which only looks at small
-    windows of the data. It is more important to try to optimize the constant
-    prefactors, which for Python means minimal code.
+    This is used when the compiled ``_rangemedian.RangeMedian`` is not
+    available, and gives the same results for non-negative weights.
+
+    :py:func:`asv.step_detect.solve_potts_autogamma` looks at the same small
+    windows for many values of gamma, so their distances are computed only
+    once. Windows with the same right end share one sorted list, which grows
+    to the left one point at a time.
 
     """
 
     def __init__(self, y, w):
-        self.y = y
-        self.w = w
+        if len(y) != len(w):
+            raise ValueError("y and w must have same length")
+        self.items = [(float(yy), float(ww)) for yy, ww in zip(y, w)]
+        self.unit_weights = all(ww == 1 for _, ww in self.items)
+        self.memo = {}
+        self.rows = {}
+        self.rows_size = 0
 
-        class mu_dict(collections.defaultdict):
-            def __missing__(self, a):
-                l, r = a
-                v = weighted_median(y[l : r + 1], w[l : r + 1])
-                self[a] = v
-                return v
+    def mu(self, l, r):
+        return self._mu_dist(l, r)[0]
 
-        mu = mu_dict()
+    def dist(self, l, r):
+        return self._mu_dist(l, r)[1]
 
-        class dist_dict(collections.defaultdict):
-            def __missing__(self, a):
-                l, r = a
-                m = mu[l, r]
-                v = sum(wx * abs(x - m) for x, wx in zip(y[l : r + 1], w[l : r + 1]))
-                self[a] = v
-                return v
+    def _mu_dist(self, l, r):
+        try:
+            return self.memo[l, r]
+        except KeyError:
+            pass
 
-        self.mu_memo = mu
-        self.dist_memo = dist_dict()
+        n = len(self.items)
+        if not (0 <= l < n and 0 <= r < n):
+            raise ValueError("argument out of range")
+        items = self.items[l : r + 1]
+        value = self._compute(items, sorted(items)) if items else (0.0, 0.0)
+        self.memo[l, r] = value
+        return value
 
-    def mu(self, *a):
-        return self.mu_memo[a]
+    def _compute(self, items, sorted_items):
+        # Sum in the same order as the compiled version, so that the
+        # rounding is the same too. The built-in sum() rounds differently
+        # on Python >= 3.12.
+        n = len(items)
+        if self.unit_weights:
+            mu = sorted_items[n // 2][0]
+            if n % 2 == 0:
+                mu = (sorted_items[n // 2 - 1][0] + mu) / 2
+        else:
+            midpoint = 0.0
+            for _, ww in sorted_items:
+                midpoint += ww
+            midpoint /= 2
 
-    def dist(self, *a):
-        return self.dist_memo[a]
+            wsum = 0.0
+            for k, (mu, ww) in enumerate(sorted_items, 1):
+                wsum += ww
+                if wsum >= midpoint:
+                    if wsum == midpoint and k < n:
+                        mu = (sorted_items[k][0] + mu) / 2
+                    break
+
+        dist = 0.0
+        for yy, ww in items:
+            dist += ww * abs(yy - mu)
+        return mu, dist
+
+    def _dist_row(self, a, b, r):
+        """
+        Return [dist(l, r) for l in range(a, b)]
+        """
+        try:
+            return self.rows[a, b, r]
+        except KeyError:
+            pass
+
+        sorted_items = sorted(self.items[b : r + 1])
+        row = []
+        for l in range(b - 1, a - 1, -1):
+            bisect.insort(sorted_items, self.items[l])
+            row.append(self._compute(self.items[l : r + 1], sorted_items)[1])
+        row.reverse()
+        self.rows[a, b, r] = row
+        self.rows_size += len(row)
+        return row
+
+    def find_best_partition(self, gamma, min_size, max_size, min_pos, max_pos):
+        if not (0 < min_size <= max_size and 0 <= min_pos <= max_pos <= len(self.items)):
+            raise ValueError("invalid input indices")
+
+        i0 = min_pos
+        i1 = max_pos
+
+        B = [-gamma] * (i1 - i0 + 1)
+        p = [0] * (i1 - i0)
+        for r in range(i0, i1):
+            a = max(r + 1 - max_size, i0)
+            b = max(r + 1 - min_size + 1, i0)
+            best = math.inf
+            for l, dist in enumerate(self._dist_row(a, b, r), a):
+                cost = B[l - i0] + gamma + dist
+                if cost <= best:
+                    best = cost
+                    p[r - i0] = l - 1
+            B[r + 1 - i0] = best
+
+            self.cleanup_cache()
+
+        return p
 
     def cleanup_cache(self):
         # Reset cache if it is too big
-        if len(self.mu_memo) < 500000:
+        if len(self.memo) + self.rows_size < 500000:
             return
 
-        self.mu_memo.clear()
-        self.dist_memo.clear()
+        self.memo.clear()
+        self.rows.clear()
+        self.rows_size = 0
 
 
 def get_mu_dist(y, w):
