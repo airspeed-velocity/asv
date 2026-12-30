@@ -1,0 +1,4 @@
+``asv compare`` and ``asv continuous`` use the exact Mann-Whitney U
+p-value whenever the two sample sizes fit within a fixed work budget.
+That budget covers every pair with at most 46 timings in each sample.
+A regression such as 3 timings against 21 is no longer missed (#1644).
