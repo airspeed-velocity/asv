@@ -1,3 +1,4 @@
+import math
 import random
 import sysconfig
 import threading
@@ -261,11 +262,88 @@ def test_l1dist(use_rangemedian):
                 assert abs(d - d2) < 1e-10, (i, j)
 
 
+@pytest.mark.parametrize(
+    "y, w, mu, dist",
+    [
+        ([3, 1, 2], [1, 1, 1], 2, 2),
+        ([4, 1, 2, 3], [1, 1, 1, 1], 2.5, 4),
+        ([1, 2, 3], [1, 1, 5], 3, 3),
+        # Half of the weight reached exactly: average with the next point,
+        # also if that has zero weight
+        ([1, 5, 2], [2, 1, 1], 1.5, 5),
+        ([1, 3, 2], [1, 1, 0], 1.5, 2),
+        ([3, 1, 2], [0, 0, 0], 1.5, 0),
+        # 0.1 + 0.1 + 0.1 > 0.6 / 2 in floating point, so no averaging here
+        ([1, 2, 3, 4, 5, 6], [0.1] * 6, 3, 0.9),
+    ],
+)
+def test_mu_dist_midpoint(use_rangemedian, y, w, mu, dist):
+    mu_dist = step_detect.get_mu_dist(y, w)
+    assert mu_dist.mu(0, len(y) - 1) == mu
+    assert math.isclose(mu_dist.dist(0, len(y) - 1), dist)
+
+
+def test_l1dist_matches_rangemedian():
+    rangemedian = pytest.importorskip("asv._rangemedian")
+    rng = random.Random(1234)
+
+    def check(y, w, partition):
+        n = len(y)
+        python = step_detect.L1Dist(y, w)
+        compiled = rangemedian.RangeMedian(y, w)
+        if partition:
+            for max_size in (n // 2 + 1, n):
+                for min_size in (1, max_size // 2 + 1):
+                    args = (rng.random(), min_size, max_size, n // 4, n)
+                    assert python.find_best_partition(*args) == compiled.find_best_partition(*args)
+        for l in range(n):
+            for r in range(l, n):
+                assert python.mu(l, r) == compiled.mu(l, r)
+                # Not exact, the compiler may use fused multiply-add
+                assert math.isclose(
+                    python.dist(l, r), compiled.dist(l, r), rel_tol=1e-12, abs_tol=1e-12
+                )
+
+    for _ in range(30):
+        # Coarse values, to have ties
+        y = [rng.randint(-8, 8) / 8 for _ in range(rng.randint(1, 30))]
+        check(y, [1.0 for _ in y], partition=True)
+        check(y, [rng.choice([0, 0.5, 1, 2]) for _ in y], partition=True)
+        check(y, [0.1 for _ in y], partition=False)
+        check(y, [rng.uniform(0.1, 3) for _ in y], partition=False)
+
+
+def test_detect_steps_matches_rangemedian(monkeypatch):
+    pytest.importorskip("asv._rangemedian")
+    rng = random.Random(1234)
+
+    cases = []
+    for n in [50] * 50 + [1000, 3000]:
+        y = [rng.gauss(0, 0.2) + (j > n // 3) - 0.5 * (j > n // 2) for j in range(n)]
+        cases.append((y, None))
+        if n < 1000:
+            cases.append((y, [rng.uniform(0.2, 3) for _ in y]))
+
+    compiled = [detect_steps(y, w) for y, w in cases]
+    monkeypatch.setattr(step_detect, "_rangemedian", None)
+    for (y, w), expected in zip(cases, compiled):
+        steps = detect_steps(y, w)
+        if w is None:
+            assert steps == expected
+        else:
+            assert [s[:4] for s in steps] == [s[:4] for s in expected]
+            for s, s2 in zip(steps, expected):
+                assert math.isclose(s[4], s2[4], rel_tol=1e-12, abs_tol=1e-12)
+
+
 @pytest.mark.skipif(
     sysconfig.get_config_var("Py_GIL_DISABLED") != 1,
     reason="test requires a free-threaded Python build",
 )
 def test_rangemedian_concurrent_use_fails_fast(use_rangemedian):
+    if not use_rangemedian:
+        pytest.skip("L1Dist has no check for concurrent use")
+
     y = [float(j % 7) for j in range(2000)]
     dist = step_detect.get_mu_dist(y, [1] * len(y))
     barrier = threading.Barrier(4)
