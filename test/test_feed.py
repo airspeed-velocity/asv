@@ -118,3 +118,14 @@ def test_feedvalidator():
             print(xml)
             print(message.params)
         assert isinstance(message, ok_messages), message
+
+
+def test_feed_entry_updated_converted_to_utc():
+    entry = feed.FeedEntry(
+        title='Some title',
+        updated=dt.datetime(2026, 1, 1, 7, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
+    )
+    stream = io.BytesIO()
+    feed.write_atom(stream, [entry], author='Me', title='Feed title', address='baz.com')
+    # 07:00 at UTC-05:00 is 12:00 UTC; the Z suffix must not just relabel it.
+    assert stream.getvalue().count(b'2026-01-01T12:00:00Z') == 2

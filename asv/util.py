@@ -1101,9 +1101,9 @@ def datetime_to_js_timestamp(dt):
 
 def js_timestamp_to_datetime(ts):
     """
-    Convert a JavaScript timestamp to a Python datetime object.
+    Convert a JavaScript timestamp to a UTC-aware Python datetime object.
     """
-    return datetime.datetime.fromtimestamp(ts / 1000)
+    return datetime.datetime.fromtimestamp(ts / 1000, tz=datetime.timezone.utc)
 
 
 def is_nan(x):

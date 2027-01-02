@@ -72,7 +72,7 @@ class FeedEntry:
         item.append(el)
 
         el = ET.Element(f'{ATOM_NS}updated')
-        el.text = self.updated.strftime('%Y-%m-%dT%H:%M:%SZ')
+        el.text = _format_datetime(self.updated)
         item.append(el)
 
         if self.link:
@@ -145,7 +145,7 @@ def write_atom(dest, entries, author, title, address, updated=None, link=None, l
 
     # updated (obligatory)
     el = ET.Element(f'{ATOM_NS}updated')
-    el.text = updated.strftime('%Y-%m-%dT%H:%M:%SZ')
+    el.text = _format_datetime(updated)
     root.append(el)
 
     # link
@@ -187,3 +187,14 @@ def _get_id(owner, date, content):
     if date is None:
         date = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
     return f"tag:{owner},{date.strftime('%Y-%m-%d')}:/{h.hexdigest()}"
+
+
+def _format_datetime(value):
+    """Format a datetime as UTC, converting aware values first.
+
+    Naive values are taken to already be UTC, for compatibility with
+    existing callers.
+    """
+    if value.tzinfo is not None:
+        value = value.astimezone(dt.timezone.utc)
+    return value.strftime('%Y-%m-%dT%H:%M:%SZ')
