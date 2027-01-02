@@ -133,7 +133,7 @@ class Regressions(OutputPublisher):
                 # (rev2), not the time the benchmarks were last run (#938).
                 last_timestamp = revision_timestamps[rev2]
 
-                updated = dt.datetime.fromtimestamp(last_timestamp / 1000)
+                updated = util.js_timestamp_to_datetime(last_timestamp)
 
                 params = dict(graph_params)
 
