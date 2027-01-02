@@ -370,6 +370,13 @@ def test_datetime_to_js_timestamp():
     assert util.datetime_to_js_timestamp(ts) == 0
 
 
+def test_js_timestamp_to_datetime_is_utc_aware():
+    ts = dt.datetime(2026, 1, 1, 12, tzinfo=dt.timezone.utc)
+    result = util.js_timestamp_to_datetime(util.datetime_to_js_timestamp(ts))
+    assert result == ts
+    assert result.tzinfo is dt.timezone.utc
+
+
 def test_datetime_to_timestamp():
     tss = [0, 0.5, -0.5, 12345.6789, -12345.6789, 1535910708.7767508]
     for ts in tss:
