@@ -182,7 +182,7 @@ class Show(Command):
 
         started_at = result.started_at.get(benchmark['name'])
         if started_at is not None:
-            started_at = util.js_timestamp_to_datetime(started_at)
+            started_at = util.js_timestamp_to_datetime(started_at).astimezone()
             started_at = started_at.strftime('%Y-%m-%d %H:%M:%S')
         else:
             started_at = "n/a"
